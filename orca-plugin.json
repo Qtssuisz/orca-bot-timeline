@@ -1,0 +1,54 @@
+{
+  "manifestVersion": 2,
+  "id": "bot-timeline",
+  "name": "Bot Timeline",
+  "version": "0.1.0",
+  "description": "When each bot and its workers were busy or waiting on you, as a horizontal timeline, with model and token use. Covers this computer and paired Orca servers.",
+  "author": { "name": "Shengzhe(Harry) Sui", "url": "https://github.com/Qtssuisz" },
+  "repository": "https://github.com/Qtssuisz/orca-bot-timeline",
+  "license": "MIT",
+  "engines": { "orca": ">=1.4.300" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "customEditors": [
+      {
+        "id": "timeline",
+        "title": "Bot Timeline",
+        "filenames": ["Bot Timeline", "Bot 时间轴"],
+        "extensions": [".bottimeline"],
+        "entry": "editor/main.ts",
+        "frame": "isolated"
+      }
+    ],
+    "panels": [
+      {
+        "id": "now",
+        "title": "Bots",
+        "icon": "activity",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "commands": [{ "id": "open", "title": "Bot Timeline: Open" }],
+    "keybindings": [{ "command": "open", "key": "Mod+Alt+Shift+L" }],
+    "statusBarItems": [
+      {
+        "id": "now",
+        "text": "Bot Timeline",
+        "icon": "activity",
+        "tooltip": "Open Bot Timeline",
+        "alignment": "left",
+        "command": "open"
+      }
+    ],
+    "events": [{ "on": "agent.status.changed" }]
+  },
+  "capabilities": [
+    { "kind": "agent:read" },
+    { "kind": "workspace:read" },
+    { "kind": "workspace:write" },
+    { "kind": "storage:own" }
+  ]
+}

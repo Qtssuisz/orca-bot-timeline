@@ -1,0 +1,205 @@
+import { assert, test } from 'orca/testing'
+import { strings } from './i18n'
+import {
+  buildNow,
+  buildTimeline,
+  classifyRow,
+  dayKey,
+  parsePs,
+  Recorder,
+  splitByDay,
+  startOfDay,
+  statusText,
+  type Observed,
+  type Store
+} from './model'
+
+function memStore(): Store & { data: Map<string, unknown> } {
+  const data = new Map<string, unknown>()
+  return {
+    data,
+    get: async (k) => (data.has(k) ? structuredClone(data.get(k)) : null),
+    set: async (k, v) => void data.set(k, structuredClone(v)),
+    delete: async (k) => void data.delete(k),
+    keys: async () => [...data.keys()]
+  }
+}
+
+const T0 = new Date(2026, 11, 13, 9, 0, 0).getTime()
+const MIN = 60_000
+
+function obs(key: string, state: Observed['state'], meta: Partial<Observed['meta']> = {}, since: number | null = null): Observed {
+  return {
+    key,
+    state,
+    since,
+    meta: { name: key, host: 'local', bot: 'Ops bot', home: false, repo: 'web-app', path: `/p/${key}`, ...meta }
+  }
+}
+
+test('classifyRow: waiting beats working, row status counts', () => {
+  assert.equal(classifyRow({ status: 'inactive', agents: [{ state: 'done' }] }).state, 'idle')
+  assert.equal(classifyRow({ status: 'working', agents: [{ state: 'done' }] }).state, 'work')
+  const cs = (r: Parameters<typeof classifyRow>[0]) => {
+    const { state, since } = classifyRow(r)
+    return { state, since }
+  }
+  assert.deepEqual(cs({ status: 'active', agents: [{ state: 'working', stateStartedAt: 5 }] }), { state: 'work', since: 5 })
+  assert.deepEqual(
+    cs({ status: 'working', agents: [{ state: 'working', stateStartedAt: 5 }, { state: 'blocked', stateStartedAt: 9 }] }),
+    { state: 'wait', since: 9 }
+  )
+  assert.equal(classifyRow({ status: 'permission' }).state, 'wait')
+})
+
+test('parsePs reads bot ownership and host scope from the CLI answer', () => {
+  const out = parsePs(
+    {
+      ok: true,
+      result: {
+        hostScope: { hostIds: ['local', 'runtime:e1'], omittedHostIds: ['runtime:e2'], omittedHostSelectors: [{ hostId: 'runtime:e2', selector: '--environment lab2' }] },
+        worktrees: [
+          { worktreeId: 'folder:a', hostId: 'runtime:e1', displayName: 'Release PM', path: '/b/pm', bot: 'Release PM', botHome: true, status: 'inactive', agents: [] },
+          { worktreeId: 'r::/w/x', hostId: 'runtime:e1', displayName: 'Add export', path: '/w/x', repo: 'api', bot: 'Release PM', status: 'working', agents: [{ state: 'working', stateStartedAt: 7 }] },
+          { worktreeId: 'r::/w/y', hostId: 'local', displayName: 'loose', path: '/w/y', status: 'inactive' }
+        ]
+      }
+    },
+    (id) => id
+  )
+  assert.equal(out.observed.length, 3)
+  assert.deepEqual(out.observed[0].meta, { name: 'Release PM', host: 'runtime:e1', bot: 'Release PM', home: true, repo: null, path: '/b/pm', agent: null })
+  assert.equal(out.observed[1].key, 'runtime:e1|r::/w/x')
+  assert.equal(out.observed[1].state, 'work')
+  assert.equal(out.observed[2].meta.bot, null)
+  assert.equal(out.observed[2].meta.host, 'local')
+  assert.deepEqual(out.covered, ['local', 'runtime:e1'])
+  assert.deepEqual(out.omitted, [{ host: 'runtime:e2', selector: '--environment lab2' }])
+  assert.throws(() => parsePs({ ok: false, error: { message: 'no runtime' } }, (id) => id), /no runtime/)
+})
+
+test('splitByDay cuts at local midnight', () => {
+  const late = new Date(2026, 11, 13, 23, 0).getTime()
+  const parts = splitByDay(late, late + 3 * 60 * MIN)
+  assert.equal(parts.length, 2)
+  assert.equal(parts[0][1], startOfDay(late + 3 * 60 * MIN))
+  assert.equal(dayKey(parts[1][0]), '2026-12-14')
+})
+
+test('recorder opens and closes segments and keeps coverage', async () => {
+  const store = memStore()
+  const rec = new Recorder(store, { gapMs: 90_000, retentionDays: 35 })
+  await rec.load()
+  await rec.observe('local', T0, [obs('a', 'work'), obs('b', 'idle')])
+  await rec.observe('local', T0 + 30_000, [obs('a', 'work'), obs('b', 'wait', {}, T0 + 20_000)])
+  await rec.observe('local', T0 + 60_000, [obs('a', 'idle'), obs('b', 'wait')])
+  const q = await rec.query(startOfDay(T0), startOfDay(T0) + 86_400_000, T0 + 61_000)
+  const a = q.segs.filter((s) => s.key === 'a')
+  assert.deepEqual(a.map((s) => s.seg.slice(0, 3)), [[T0, T0 + 60_000, 'work']])
+  const b = q.segs.filter((s) => s.key === 'b')
+  // The agent's own timestamp wins when it falls inside the poll window.
+  assert.deepEqual(b.map((s) => s.seg.slice(0, 3)), [[T0 + 20_000, T0 + 61_000, 'wait']])
+  assert.deepEqual(q.cov.local, [[T0, T0 + 61_000]])
+})
+
+test('a silent host ends at its last poll and leaves a gap, not idle time', async () => {
+  const store = memStore()
+  const rec = new Recorder(store, { gapMs: 90_000, retentionDays: 35 })
+  await rec.observe('h', T0, [obs('a', 'work')])
+  await rec.observe('h', T0 + 30_000, [obs('a', 'work')])
+  // Orca closed for an hour, then back.
+  const back = T0 + 60 * MIN
+  await rec.observe('h', back, [obs('a', 'work')])
+  const q = await rec.query(startOfDay(T0), startOfDay(T0) + 86_400_000, back + 30_000)
+  assert.deepEqual(
+    q.segs.filter((s) => s.key === 'a').map((s) => s.seg.slice(0, 3)).sort((x, y) => (x[0] as number) - (y[0] as number)),
+    [
+      [T0, T0 + 30_000, 'work'],
+      [back, back + 30_000, 'work']
+    ]
+  )
+  assert.deepEqual(q.cov.h, [
+    [T0, T0 + 30_000],
+    [back, back + 30_000]
+  ])
+})
+
+test('sweep closes a host that stopped answering', async () => {
+  const store = memStore()
+  const rec = new Recorder(store, { gapMs: 90_000, retentionDays: 35 })
+  await rec.observe('h', T0, [obs('a', 'work')])
+  await rec.observe('h', T0 + 30_000, [obs('a', 'work')])
+  assert.deepEqual(await rec.sweep(T0 + 60_000), [])
+  assert.deepEqual(await rec.sweep(T0 + 200_000), ['h'])
+  assert.equal(rec.isLive('h', T0 + 200_000), false)
+  const stored = store.data.get(`day:${dayKey(T0)}`) as { cov: Record<string, unknown> }
+  assert.ok(stored.cov.h)
+})
+
+test('recorder state survives a reload', async () => {
+  const store = memStore()
+  const rec = new Recorder(store, { gapMs: 90_000, retentionDays: 35 })
+  await rec.observe('local', T0, [obs('a', 'work')])
+  const again = new Recorder(store, { gapMs: 90_000, retentionDays: 35 })
+  await again.load()
+  assert.deepEqual(again.live.hosts.local.open.a, ['work', T0, null])
+  assert.equal(again.meta.a.name, 'a')
+})
+
+test('prune drops days past retention', async () => {
+  const store = memStore()
+  await store.set('day:2026-10-01', { segs: [], cov: {} })
+  await store.set(`day:${dayKey(T0)}`, { segs: [], cov: {} })
+  const rec = new Recorder(store, { gapMs: 90_000, retentionDays: 35 })
+  assert.equal(await rec.prune(T0), 1)
+  assert.deepEqual(await store.keys(), [`day:${dayKey(T0)}`])
+})
+
+test('buildTimeline: bot home is the main line, workers sit under it, unowned go to an unassigned lane', async () => {
+  const store = memStore()
+  const rec = new Recorder(store, { gapMs: 90_000, retentionDays: 35 })
+  await rec.observe('local', T0, [
+    obs('home', 'work', { home: true, name: 'Ops bot' }),
+    obs('w1', 'work'),
+    obs('w2', 'idle'),
+    obs('loose', 'work', { bot: null }),
+    obs('qa', 'idle', { bot: 'QA bot', home: true, name: 'QA bot' })
+  ])
+  const from = startOfDay(T0)
+  const now = T0 + 30_000
+  const tl = buildTimeline({
+    now,
+    from,
+    to: from + 86_400_000,
+    query: await rec.query(from, from + 86_400_000, now),
+    meta: rec.meta,
+    hosts: [{ id: 'local', label: 'This computer', ok: true, lastOkAt: now, error: null, ms: 200 }],
+    cliError: null,
+    openable: () => true
+  })
+  assert.deepEqual(
+    tl.lanes.map((l) => [l.bot, l.unassigned, l.home?.name ?? null, l.workers.map((w) => w.name)]),
+    [
+      ['Ops bot', false, 'Ops bot', ['w1']],
+      ['QA bot', false, 'QA bot', []],
+      ['', true, null, ['loose']]
+    ]
+  )
+  const snap = buildNow(now, rec.live, rec.meta, tl.hosts, null, 90_000, () => true)
+  assert.equal(snap.work, 3)
+  assert.equal(statusText(snap, strings('zh-CN')), '3 在干活')
+  assert.equal(statusText({ work: 2, wait: 1 }, strings('zh-CN')), '2 在干活 · 1 等你')
+  assert.equal(statusText({ work: 0, wait: 0 }, strings('en')), 'All bots idle')
+})
+
+test('a note on a workspace recorded before notes existed leaves no hole in the stored tuple', async () => {
+  const store = memStore()
+  await store.set('live', { v: 1, hosts: { local: { covStart: T0, hb: T0, open: { a: ['work', T0] } } } })
+  const rec = new Recorder(store, { gapMs: 90_000, retentionDays: 35 })
+  await rec.load()
+  await rec.observe('local', T0 + 30_000, [{ ...obs('a', 'work'), note: { a: 'claude', t: '做时间轴' } }])
+  const open = rec.live.hosts.local.open.a
+  assert.equal(open.length, 4)
+  assert.ok([...open.keys()].every((i) => i in open && open[i] !== undefined))
+  assert.deepEqual(open[3], { a: 'claude', t: '做时间轴' })
+})
