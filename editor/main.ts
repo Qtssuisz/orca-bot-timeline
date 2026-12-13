@@ -2,15 +2,15 @@
 // Data comes from the plugin's worker (`timeline.get`); the opened file's text only switches on
 // demo data ({"demo":"many"}) for screenshots.
 import type { Activity, Seg, Span, Timeline, TimelineLane, TimelineRow, TokenUse } from '../src/protocol'
-import { strings, type Strings } from '../src/i18n'
+import { LANG_SETTING, pickLocale, strings, type Strings } from '../src/i18n'
 import { demoTimeline, type DemoKind } from './demo'
 import { addDays, ago, dayTitle, duration, hm, isoDate, startOfDay } from './format'
 import { addUse, freshTokens, modelName, providerIcon, providerOf, tokens as fmtTok } from './providers'
 import { CSS } from './style'
+import { widen, Zoom, type ZoomView } from './zoom'
 
 const MIN = 60_000
 const DAY = 24 * 60 * MIN
-const MAX_PX_PER_MIN = 16
 /** The default zoom keeps a 5-minute block at least 15 px wide. */
 const AUTO_MIN_PX = 3
 /** Blocks are never drawn narrower than this. */
@@ -24,7 +24,10 @@ const LEAD = 5 * MIN
 // ---------------------------------------------------------------------------------------------
 // State
 
-const S: Strings = strings(typeof orca !== 'undefined' ? orca.locale : navigator.language)
+const orcaLocale = () => (typeof orca !== 'undefined' ? orca.locale : navigator.language)
+/** The plugin's "language" setting: auto (follow Orca), en or zh. Read once the frame starts. */
+let langSetting: unknown = 'auto'
+let S: Strings = strings(pickLocale(langSetting, orcaLocale()))
 let demo: DemoKind | null = null
 let day = startOfDay(Date.now())
 /** What was asked of the worker: today is the last 24 h and a bit; another day is that day. */
@@ -33,9 +36,9 @@ let rangeTo = day + DAY
 /** What the track draws: the recorded part of that range, so no empty stretch is drawn. */
 let viewFrom = day
 let viewTo = day + DAY
+/** Until the person zooms, the zoom follows the data (and the window size). */
+const zoom = new Zoom()
 let pxPerMin = 0
-/** Set once the person zooms; until then the zoom follows the data (and the window size). */
-let userZoomed = false
 let data: Timeline | null = null
 let loadError: string | null = null
 let loading = false
@@ -65,27 +68,27 @@ const I = {
   chev: icon('M4 6l4 4 4-4')
 }
 
-document.documentElement.lang = S === strings('zh') ? 'zh' : 'en'
 document.body.innerHTML = `
 <div class="app">
   <div class="bar">
-    <div class="title">${S.appName}</div>
+    <div class="title" data-t="appName"></div>
     <div class="group">
-      <button class="btn icon" data-act="prev" title="${S.prevDay}">${I.prev}</button>
-      <label class="date" title="${S.pickDate}"><span id="date-label"></span><input id="date-input" type="date" /></label>
-      <button class="btn icon" data-act="next" title="${S.nextDay}">${I.next}</button>
+      <button class="btn icon" data-act="prev" data-tt="prevDay">${I.prev}</button>
+      <label class="date" data-tt="pickDate"><span id="date-label"></span><input id="date-input" type="date" /></label>
+      <button class="btn icon" data-act="next" data-tt="nextDay">${I.next}</button>
     </div>
     <button class="btn outline" data-act="today" id="today-btn"></button>
     <div class="stats" id="stats"></div>
     <div class="spacer"></div>
     <div class="legend">
-      <span><i class="work"></i>${S.legendWork}</span>
-      <span><i class="wait"></i>${S.legendWait}</span>
+      <span><i class="work"></i><span data-t="legendWork"></span></span>
+      <span><i class="wait"></i><span data-t="legendWait"></span></span>
     </div>
+    <div class="zoom-hint" data-t="zoomHint"></div>
     <div class="group">
-      <button class="btn icon" data-act="zoom-out" title="${S.zoomOut}">${I.minus}</button>
-      <span class="zoom-level num" id="zoom-level" title="${S.span}"></span>
-      <button class="btn icon" data-act="zoom-in" title="${S.zoomIn}">${I.plus}</button>
+      <button class="btn icon" data-act="zoom-out" data-tt="zoomOut">${I.minus}</button>
+      <span class="zoom-level num" id="zoom-level" data-tt="span"></span>
+      <button class="btn icon" data-act="zoom-in" data-tt="zoomIn">${I.plus}</button>
     </div>
   </div>
   <div id="banner-slot"></div>
@@ -93,6 +96,15 @@ document.body.innerHTML = `
 </div>
 <div class="tip" id="tip"></div>
 `
+
+/** Fixed labels of the skeleton, again whenever the language changes. */
+function applyLang() {
+  document.documentElement.lang = S === strings('zh') ? 'zh' : 'en'
+  const text = S as unknown as Record<string, string>
+  document.querySelectorAll<HTMLElement>('[data-t]').forEach((el) => { el.textContent = text[el.dataset.t as string] ?? '' })
+  document.querySelectorAll<HTMLElement>('[data-tt]').forEach((el) => { el.title = text[el.dataset.tt as string] ?? '' })
+}
+applyLang()
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const viewport = $<HTMLDivElement>('viewport')
@@ -118,8 +130,7 @@ function trackViewWidth(): number {
 const laidOut = () => viewport.clientWidth > labelWidth() + 80
 
 const spanMin = () => (viewTo - viewFrom) / MIN
-const minPx = () => trackViewWidth() / spanMin()
-const clampPx = (px: number) => Math.min(MAX_PX_PER_MIN, Math.max(minPx(), px))
+const zoomView = (): ZoomView => ({ rangeFrom, rangeTo, viewFrom, viewTo, trackW: trackViewWidth() })
 
 /** Demo files draw a fixed 17:40 so screenshots look the same whatever the real time is. */
 function now(): number {
@@ -281,7 +292,7 @@ function focusRange(): Span {
  *  under 15 px; then the most recent part is what shows. */
 function autoPx(): number {
   const [a, b] = focusRange()
-  return clampPx(Math.max(trackViewWidth() / ((b - a) / MIN), AUTO_MIN_PX))
+  return Math.max(trackViewWidth() / ((b - a) / MIN), AUTO_MIN_PX)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -417,8 +428,11 @@ function render() {
     renderHeader()
     return
   }
-  if (!pxPerMin || (!userZoomed && pendingScroll)) pxPerMin = autoPx()
-  pxPerMin = clampPx(pxPerMin)
+  pxPerMin = zoom.settle(zoomView(), autoPx, pendingScroll != null)
+  // Zoomed out past the recorded part: draw earlier time too, so the track fills the window.
+  const before = viewFrom
+  ;[viewFrom, viewTo] = widen(zoomView(), pxPerMin)
+  if (before !== viewFrom && !pendingScroll) shiftScroll += ((viewFrom - before) / MIN) * pxPerMin
   renderHeader()
   const lw = labelWidth()
   const tw = Math.round(spanMin() * pxPerMin)
@@ -657,7 +671,7 @@ function setDay(next: number) {
   ;[rangeFrom, rangeTo] = rangeFor(day)
   viewFrom = rangeFrom
   viewTo = rangeTo
-  userZoomed = false
+  zoom.reset()
   pxPerMin = 0
   selected = null
   hideTip()
@@ -667,17 +681,17 @@ function setDay(next: number) {
   void load('focus')
 }
 
+/** Zooms around `clientX` (the pointer), or the middle of the window; that moment stays put. */
 function zoomAt(factor: number, clientX?: number) {
+  if (!pxPerMin || !laidOut()) return
   const vr = viewport.getBoundingClientRect()
   const lw = labelWidth()
-  const anchor = clientX != null ? Math.max(0, clientX - vr.left - lw) : trackViewWidth() / 2
-  const tMin = (viewport.scrollLeft + anchor) / pxPerMin
-  const next = clampPx(pxPerMin * factor)
-  if (next === pxPerMin) return
-  userZoomed = true
-  pxPerMin = next
+  const anchor = clientX != null ? Math.min(trackViewWidth(), Math.max(0, clientX - vr.left - lw)) : trackViewWidth() / 2
+  const at = viewFrom + ((viewport.scrollLeft + anchor) / pxPerMin) * MIN
+  if (!zoom.by(factor, zoomView())) return
   render()
-  viewport.scrollLeft = Math.max(0, tMin * pxPerMin - anchor)
+  viewport.scrollLeft = Math.max(0, ((at - viewFrom) / MIN) * pxPerMin - anchor)
+  followNow = viewport.scrollLeft + viewport.clientWidth >= viewport.scrollWidth - 24
 }
 
 async function openWorkspace(key: string) {
@@ -807,10 +821,13 @@ function hover(ev: PointerEvent) {
 viewport.addEventListener(
   'wheel',
   (ev) => {
-    // Pinch and Cmd/Ctrl + wheel zoom around the pointer; plain wheel scrolls.
-    if (!ev.ctrlKey && !ev.metaKey) return
+    // A pinch (sent as Ctrl + wheel), ⌥ + wheel and Cmd/Ctrl + wheel zoom around the pointer;
+    // plain wheel scrolls. ⌥ + wheel is the one Orca never takes for itself.
+    if (!ev.ctrlKey && !ev.metaKey && !ev.altKey) return
     ev.preventDefault()
-    zoomAt(Math.exp(-ev.deltaY * 0.01), ev.clientX)
+    const d = ev.deltaY || ev.deltaX
+    if (!d) return
+    zoomAt(Math.exp(-Math.max(-60, Math.min(60, d)) * 0.01), ev.clientX)
   },
   { passive: false }
 )
@@ -837,7 +854,7 @@ window.addEventListener('keydown', (ev) => {
 
 // The first layout (and any resize before the person zooms) re-fits the zoom to the data.
 new ResizeObserver(() => {
-  if (!userZoomed) pendingScroll = 'focus'
+  if (!zoom.user) pendingScroll = 'focus'
   render()
 }).observe(viewport)
 
@@ -871,6 +888,27 @@ setInterval(() => {
   }
 }, 30_000)
 
+/** Follows the "language" setting; the worker reads the same setting for its own text. */
+async function readLanguage() {
+  try {
+    langSetting = await orca.settings.get(LANG_SETTING)
+  } catch {
+    // Without settings:own (an older grant), stay on Orca's language.
+  }
+  const next = strings(pickLocale(langSetting, orcaLocale()))
+  if (next === S) return
+  S = next
+  applyLang()
+  render()
+  if (data) void load('keep')
+}
+try {
+  orca.settings.onDidChange(() => void readLanguage())
+} catch {
+  // As above.
+}
+void readLanguage()
+
 render()
 if (orca.document) {
   orca.document.onDidChange((doc) => {
@@ -880,7 +918,7 @@ if (orca.document) {
       demo = next
       day = startOfDay(now())
       ;[rangeFrom, rangeTo] = rangeFor(day)
-      userZoomed = false
+      zoom.reset()
       pxPerMin = 0
       void load('focus')
     }

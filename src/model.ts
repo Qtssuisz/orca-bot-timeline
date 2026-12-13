@@ -140,22 +140,59 @@ export function parsePs(json: unknown, hostOf: (rowHost: string) => string | nul
   return { observed, covered: [...new Set(covered)], omitted }
 }
 
-function oneLine(s: unknown, n: number): string | undefined {
+/** Sentences that only set a task up: "You are the dev worker, task X." and "The full task is in
+ *  /path…". They say nothing about what is being done. */
+const BOILERPLATE = /^(?:你是|您是|你现在是|you are\b|you're\b|完整派单|派单(?:原文|全文)?在|full (?:task|dispatch|brief)\b|(?:task|dispatch)(?:\s*id)?\s*[:：])/i
+/** A file path: starts with /, ~/ or ./ (not inside a word or a URL). */
+const PATH = /(?<![\w:/.])(?:~|\.{1,2})?\/[^\s'"`<>()（）「」『』，。；、,;]*/g
+
+/** A path as its last part ("/w/app/src/login.ts" → "login.ts"); cut-off or bare paths go. */
+function shortPath(p: string): string {
+  if (p.includes('…')) return ''
+  const parts = p.split('/').filter(Boolean)
+  return parts.length >= 2 ? (parts.pop() as string) : ''
+}
+
+/** What an agent is doing, as one short line: task set-up sentences, file paths and Markdown
+ *  marks taken out, cut to `n` characters. Undefined when nothing is left. */
+export function tidy(s: unknown, n: number): string | undefined {
   if (typeof s !== 'string') return undefined
-  const t = s.replace(/\s+/g, ' ').trim()
-  if (!t) return undefined
-  return t.length > n ? `${t.slice(0, n - 1)}…` : t
+  const sentences = s
+    .replace(/```[\s\S]*?(?:```|$)/g, ' ')
+    .split(/\n+|(?<=[。！？；!?;])|(?<=\.)\s+/)
+    .map((p) =>
+      p
+        .replace(PATH, shortPath)
+        .replace(/\*\*|__|`|^\s*(?:#+|>|[-*•]|\d+[.)])\s+/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    )
+    .filter((p) => p && !BOILERPLATE.test(p) && /[\p{L}\p{N}]/u.test(p))
+  const text = sentences.join(' ').replace(/([。！？；：，])\s+/g, '$1').trim()
+  if (!text) return undefined
+  return text.length > n ? `${text.slice(0, n - 1).trimEnd()}…` : text
 }
 
 export function noteOf(agent: PsAgent | null): SegNote | null {
   if (!agent) return null
   const note: SegNote = {}
   if (agent.agentType) note.a = agent.agentType
-  const title = oneLine(agent.taskTitle || agent.conversationName, 90)
+  const title = tidy(agent.taskTitle || agent.conversationName, 90)
   if (title) note.t = title
-  const said = oneLine(agent.lastAssistantMessage, 160)
+  const said = tidy(agent.lastAssistantMessage, 160)
   if (said) note.l = said
   return Object.keys(note).length ? note : null
+}
+
+/** One line on what a row is doing: the agent's last words, else the task's title; never just
+ *  the row's own name again. */
+export function doingOf(note: SegNote | null | undefined, names: (string | null | undefined)[]): string | null {
+  const same = (t: string) => names.some((n) => n && n.trim().toLowerCase() === t.toLowerCase())
+  for (const raw of [note?.l, note?.t]) {
+    const t = tidy(raw, 120)
+    if (t && !same(t)) return t
+  }
+  return null
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -462,7 +499,8 @@ function mergeNote(open: HostLive['open'][string], note: SegNote) {
 }
 
 function infoOf(note: SegNote | undefined): SegInfo {
-  return note ? { agent: note.a ?? null, title: note.t ?? null, said: note.l ?? null } : {}
+  // Notes stored by 0.1.0 were not tidied; tidy again on the way out.
+  return note ? { agent: note.a ?? null, title: tidy(note.t, 90) ?? null, said: tidy(note.l, 160) ?? null } : {}
 }
 
 export function mergeSpansInPlace(spans: Span[], slack = 0) {
@@ -623,7 +661,7 @@ export function buildNow(
         since,
         openable: m ? openable(m) : false,
         agent: note?.a ?? m?.agent ?? null,
-        doing: note?.t ?? note?.l ?? null
+        doing: doingOf(note, [m?.name, m?.bot])
       })
     }
   }

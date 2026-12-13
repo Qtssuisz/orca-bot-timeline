@@ -7,6 +7,16 @@ export function langOf(locale: string | null | undefined): Lang {
   return /^zh\b/i.test(locale ?? '') ? 'zh' : 'en'
 }
 
+/** The plugin's "language" setting: `auto` (the default) follows Orca's language. */
+export const LANG_SETTING = 'language'
+
+/** The locale to draw in: the setting when it names a language, else Orca's. */
+export function pickLocale(setting: unknown, orcaLocale: string | null | undefined): string {
+  if (setting === 'zh') return 'zh-CN'
+  if (setting === 'en') return 'en-US'
+  return orcaLocale || 'en-US'
+}
+
 const zh = {
   appName: 'Bot 时间轴',
   thisMac: '本机',
@@ -56,6 +66,7 @@ const zh = {
   zoomOut: '缩小（−）',
   zoomIn: '放大（+）',
   span: '当前窗口显示的时间跨度',
+  zoomHint: '缩放：− / + · ⌥ 滚轮 · 双指捏合',
   hours: (n: number) => `${n} 小时`,
   minutes: (n: number) => `${n} 分钟`,
   today: '今天',
@@ -166,7 +177,7 @@ const en: Strings = {
   waitedFor: 'waiting',
   workedFor: 'working',
   bot: 'bot',
-  mainLine: 'Main line',
+  mainLine: 'Home',
   prevDay: 'Previous day ([)',
   nextDay: 'Next day (])',
   pickDate: 'Pick a date',
@@ -177,6 +188,7 @@ const en: Strings = {
   zoomOut: 'Zoom out (−)',
   zoomIn: 'Zoom in (+)',
   span: 'Time span in view',
+  zoomHint: 'Zoom: − / + · ⌥ wheel · pinch',
   hours: (n) => `${n} h`,
   minutes: (n) => `${n} min`,
   today: 'Today',

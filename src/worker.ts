@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { CliError, findOrcaCli, parseEnvironments, runOrcaJson } from './cli'
 import { buildNow, buildTimeline, parsePs, Recorder, statusText, type Store, type WsMeta } from './model'
-import { strings, type Strings } from './i18n'
+import { LANG_SETTING, pickLocale, strings, type Strings } from './i18n'
 import type { HostInfo } from './protocol'
 import { KEY_CURSORS, KEY_USE_SCHEMA, USE_PREFIX, USE_SCHEMA, UsageBook, UsageScanner, type FsDeps } from './usage'
 
@@ -152,15 +152,34 @@ export default function activate(orca: OrcaWorkerApi): void {
   let lastStatus = ''
   let stopped = false
   /** Orca's UI language: the system's until a panel or the editor says which. */
-  let locale = deps.locale()
+  let orcaLocale = deps.locale()
+  /** The "language" setting: auto (follow Orca), en or zh. */
+  let langSetting: unknown = 'auto'
+  let locale = pickLocale(langSetting, orcaLocale)
   let S: Strings = strings(locale)
-  const heard = (next: string | undefined) => {
-    if (!next || next === locale) return
+  let statusShown = false
+  const relocale = () => {
+    const next = pickLocale(langSetting, orcaLocale)
+    if (next === locale) return
     locale = next
     S = strings(locale)
     lastStatus = ''
-    void updateStatus()
+    if (statusShown) void updateStatus()
   }
+  const heard = (next: string | undefined) => {
+    if (!next || next === orcaLocale) return
+    orcaLocale = next
+    relocale()
+  }
+  const readLanguage = async () => {
+    try {
+      langSetting = await orca.settings.get(LANG_SETTING)
+    } catch (e) {
+      orca.log(`settings.get failed: ${(e as Error).message}`)
+    }
+    relocale()
+  }
+  orca.settings.onDidChange(() => void readLanguage())
 
   const labelOf = (id: string) => {
     if (id === 'local') return S.thisMac
@@ -462,6 +481,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   const start = async () => {
+    await readLanguage()
     if ((await orca.storage.get('schema')) !== SCHEMA) {
       for (const k of await orca.storage.keys()) await orca.storage.delete(k)
       await orca.storage.set('schema', SCHEMA)
@@ -478,6 +498,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     await scanner.load()
     await refreshEnvironments()
     await pollAll()
+    statusShown = true
     await updateStatus()
     await scanUsage(true)
   }

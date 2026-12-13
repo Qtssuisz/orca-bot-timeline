@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "bot-timeline",
   "name": "Bot Timeline",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "When each bot and its workers were busy or waiting on you, as a horizontal timeline, with model and token use. Covers this computer and paired Orca servers.",
   "author": { "name": "Shengzhe(Harry) Sui", "url": "https://github.com/Qtssuisz" },
   "repository": "https://github.com/Qtssuisz/orca-bot-timeline",
@@ -43,12 +43,24 @@
         "command": "open"
       }
     ],
+    "settings": [
+      {
+        "key": "language",
+        "title": "Language / 语言",
+        "description": "The plugin's interface language. Auto follows Orca's language. 插件界面的语言；自动跟随 Orca。",
+        "type": "string",
+        "default": "auto",
+        "enum": ["auto", "en", "zh"],
+        "enumLabels": ["Auto (follow Orca) / 自动（跟随 Orca）", "English", "中文"]
+      }
+    ],
     "events": [{ "on": "agent.status.changed" }]
   },
   "capabilities": [
     { "kind": "agent:read" },
     { "kind": "workspace:read" },
     { "kind": "workspace:write" },
-    { "kind": "storage:own" }
+    { "kind": "storage:own" },
+    { "kind": "settings:own" }
   ]
 }

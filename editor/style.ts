@@ -92,6 +92,7 @@ button { font: inherit; color: inherit; }
 .legend .work { background: var(--work-hue); opacity: 0.7; }
 .legend .wait { background: var(--wait-hue); opacity: 0.75; }
 .zoom-level { color: var(--muted); font-size: 11px; min-width: 40px; text-align: center; }
+.zoom-hint { color: color-mix(in oklab, var(--muted) 62%, var(--bg)); font-size: 10.5px; white-space: nowrap; margin-right: -4px; }
 .banner {
   margin: 8px 16px 0; padding: 7px 10px; border-radius: var(--radius); font-size: 12px;
   border: 1px solid color-mix(in oklab, var(--orca-destructive, #e5484d) 40%, var(--bg));
@@ -264,6 +265,9 @@ html.dark .tip { box-shadow: 0 10px 28px -8px rgba(0,0,0,0.6); }
 }
 @media (max-width: 1080px) {
   .stats .stat.dim { display: none; }
+}
+@media (max-width: 960px) {
+  .zoom-hint { display: none; }
 }
 @media (max-width: 760px) {
   :root { --label-w: 160px; --col-tok: 0px; }

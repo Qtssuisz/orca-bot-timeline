@@ -12,14 +12,16 @@ An [Orca](https://github.com/stablyai/orca) plugin. It records when each bot and
 | --- | --- |
 | Editor tab **Bot Timeline** | <ul><li>One line per bot, with its workers in smaller rows beneath, grouped by host. Green means working; amber means waiting for approval or for a person.</li><li>Each row starts with the model provider's mark. The two columns on the right are the bot's busy time and its new tokens. Busy time is counted once when the bot and its workers overlap.</li><li>The view opens on the stretch that has data, zoomed so that a 5-minute block is at least 15 px wide. Time the plugin did not record is left blank, with a faint band along the time axis.</li><li>Blocks too close together to tell apart are drawn as one block marked ×N; click it to see each one.</li><li>Bots with no activity fold into one line.</li></ul> |
 | Status bar (left) | For example `3 working · 1 waiting`. It turns to the warning colour when something waits on you. Hover for the list; click to open the timeline. |
-| Right sidebar **Bots** | Who is busy and who waits on you right now, grouped by bot, with what each one is doing. Rows waiting on you come first and are highlighted. |
+| Right sidebar **Bots** | Who is busy and who waits on you right now, grouped by bot. Each row shows how long it has been at it and what it is doing: the agent's last reply, else the task title, without task set-up lines or file paths. A bot's own line is called **Home**. Rows waiting on you come first and are highlighted. |
 | Command palette | `Bot Timeline: Open`, shortcut `⌘⌥⇧L` (`Ctrl+Alt+Shift+L`). |
 
-The status bar, the sidebar button, the command and the shortcut all open the timeline directly. The interface follows Orca's language: Chinese or English.
+The status bar, the sidebar button, the command and the shortcut all open the timeline directly.
+
+**Language:** Settings › Bot Timeline › Language: *Auto* (the default, follows Orca's language), *English* or *中文*.
 
 Timeline controls:
 
-- **Zoom:** `⌘`/`Ctrl` + wheel, a pinch, the `−` / `+` buttons, or the `-` / `+` keys.
+- **Zoom:** the `−` / `+` buttons, `⌥` + wheel, a trackpad pinch, or the `-` / `+` keys once the timeline has focus. A faint hint beside the buttons says so. `⌘` + `=` / `⌘` + `-` zoom Orca's whole window instead, because Orca takes those keys first.
 - **Pan:** drag, or use `←` / `→`.
 - **Jump to now:** `T`.
 - **Change day:** `[` / `]`.
@@ -47,6 +49,7 @@ Orca shows what the plugin asks for, below, and asks you to approve it.
 | `workspace:read` | Matches paths to workspaces, and finds the timeline's folder project. |
 | `workspace:write` | `workspace.open` (to show a workspace you double-click) and `project.setHidden` (to keep the timeline's folder out of the sidebar). |
 | `storage:own` | The plugin's own store, which keeps 35 days of history. |
+| `settings:own` | The plugin's one setting, Language. |
 
 Why a file outside your repositories? Orca's plugin API opens editor tabs only for files inside a workspace. To keep your repositories untouched, the plugin keeps its file in `~/.orca/bot-timeline/` and opens it with `orca plugin open --editor`. Orca adds that folder as a folder project, and the plugin then hides the project from the sidebar. If opening ever fails while the project is hidden, the plugin shows the project again and stops hiding it.
 
@@ -63,7 +66,7 @@ Why a file outside your repositories? Orca's plugin API opens editor tabs only f
 - **Claude sub-agent logs** (`subagents/*.jsonl`) and Claude accounts under another `CLAUDE_CONFIG_DIR` are not read, so tokens on this computer run a little low.
 - **Tokens are bucketed per minute,** so a block's edge can be off by up to a minute.
 - **The sidebar shows the provider as one text glyph** (✳ Anthropic, ֎ OpenAI, otherwise the initial), because Orca's components panels cannot draw images yet.
-- **Orca cannot translate manifest titles,** so the command, panel and status-bar placeholder titles are in English. Everything the plugin draws follows Orca's language.
+- **Orca cannot translate manifest titles,** so the command, panel, setting and status-bar placeholder titles are in English. Everything the plugin draws follows the Language setting.
 - **Only while Orca runs:** the plugin records only while Orca is running. Time when it was closed is left blank, not counted as idle.
 
 ## Development
@@ -100,10 +103,21 @@ MIT, see [LICENSE](LICENSE).
 | --- | --- |
 | 编辑区标签页「Bot 时间轴」 | <ul><li>每个 bot 一条主线，它开的 worker 是下面的小行，按主机分组。绿色是在干活，琥珀色是等批准或等人。</li><li>每行前面是模型供应商的图标。右边两列是这个 bot 的干活时长和新 token。干活时长按 bot 去重：bot 和它的 worker 同时在干活只算一次。</li><li>打开时自动对准有数据的时段，缩放到 5 分钟的块至少 15 像素宽。没记录的时间留白，只在时间轴顶部画一条很淡的细带。</li><li>挨得太近分不清的几段，合成一块并标 ×N，点开能看每一段。</li><li>没有活动的 bot 折叠成一行。</li></ul> |
 | 底部状态栏左侧 | 例如 `3 在干活 · 1 等你`。有人等你时变成警告色。悬停能看到列表，点一下打开时间轴。 |
-| 右侧边栏「Bots」 | 现在谁在干活、谁在等你，按 bot 分组，每条写着它在做什么。等你的排在最前面并高亮。 |
+| 右侧边栏「Bots」 | 现在谁在干活、谁在等你，按 bot 分组。每条右边是已经干了多久，下面一行是它在做什么：优先用 agent 最后一句回复，没有就用任务标题，去掉派单套话和文件路径。bot 自己那条叫「主线」。等你的排在最前面并高亮。 |
 | 命令面板 | `Bot Timeline: Open`，快捷键 `⌘⌥⇧L`。 |
 
-状态栏、侧栏按钮、命令和快捷键都会直接打开时间轴。界面跟随 Orca 的语言，显示中文或英文。
+状态栏、侧栏按钮、命令和快捷键都会直接打开时间轴。
+
+**语言：** 设置 › Bot Timeline › Language：*自动*（默认，跟随 Orca 的语言）、*English* 或 *中文*。
+
+时间轴操作：
+
+- **缩放：** 顶部 `−` / `+` 按钮、`⌥` + 滚轮、触控板双指捏合，或者点一下时间轴后按 `-` / `+`。按钮旁边有一行很淡的提示。`⌘` + `=` / `⌘` + `-` 会缩放整个 Orca 窗口，因为 Orca 先拿走了这两个键。
+- **平移：** 拖动，或者按 `←` / `→`。
+- **回到现在：** `T`。
+- **换一天：** `[` / `]`。
+- **详情：** 鼠标停在块上看任务、agent 最后说的话、模型和 token；点一下固定，`Esc` 取消。
+- **打开工作区：** 双击名字，在本机打开那个工作区。
 
 ### 安装
 
@@ -124,6 +138,7 @@ Orca 会列出插件要的权限，请你确认。
 | `workspace:read` | 把路径对到工作区，并找到时间轴文件所在的文件夹项目。 |
 | `workspace:write` | `workspace.open`：双击名字时打开那个工作区。`project.setHidden`：把时间轴的文件夹从左栏隐藏。 |
 | `storage:own` | 插件自己的存储，保留 35 天。 |
+| `settings:own` | 插件唯一的设置项「语言」。 |
 
 为什么文件放在仓库外面？Orca 的插件接口只能打开工作区里面的文件。为了不碰你的仓库，插件把文件放在 `~/.orca/bot-timeline/`，用 `orca plugin open --editor` 打开。Orca 会把这个文件夹加成一个文件夹项目，插件再把它从左栏隐藏。如果隐藏后打不开，插件会把它重新显示出来，并且以后不再隐藏。
 
@@ -133,7 +148,7 @@ Orca 会列出插件要的权限，请你确认。
 - **部分会话记录没读。** Claude 子 agent 的记录（`subagents/*.jsonl`）和用别的 `CLAUDE_CONFIG_DIR` 登录的账号都没读，所以本机 token 会偏少一点。
 - **token 按分钟归到块上。** 块的边界附近可能有一分钟以内的误差。
 - **侧栏的供应商标记是文字符号**（✳ Anthropic、֎ OpenAI，其余用首字母）。Orca 的组件面板暂时不能显示图片。
-- **manifest 里的标题没法翻译。** 所以命令、面板标题和状态栏的占位文字是英文。插件自己画的界面都跟随 Orca 的语言。
+- **manifest 里的标题没法翻译。** 所以命令、面板标题、设置项名和状态栏的占位文字是英文。插件自己画的界面都按「语言」设置显示。
 - **只在 Orca 开着时记录。** Orca 关着的时段留白，不算成空闲。
 
 ### 图标来源

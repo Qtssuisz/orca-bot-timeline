@@ -15,20 +15,35 @@ import {
   RelativeTime,
   Row,
   set,
+  settings,
   Stack,
   Text,
   type PanelContext
 } from 'orca'
 import type { NowItem, NowSnapshot } from './protocol'
-import { strings, type Strings } from './i18n'
+import { LANG_SETTING, pickLocale, strings, type Strings } from './i18n'
 import { providerGlyph, providerOf } from '../editor/providers'
 
-// Keyed so a hot reload keeps them (setup does not run again then).
-const snapshot = atom<NowSnapshot | null>('snapshot', null)
+// Keyed so a hot reload keeps them (setup does not run again then). The last snapshot and the
+// language setting persist, so the panel draws them at once while the worker starts.
+const snapshot = atom<NowSnapshot | null>('snapshot', null, { persist: 'plugin' })
+const language = atom<string>('language', 'auto', { persist: 'plugin' })
 const failure = atom<string | null>('failure', null)
 const notice = atom<string | null>('notice', null)
 
-const S = (): Strings => strings(env.locale)
+/** The setting as last read, for code outside a render. */
+let langNow = 'auto'
+const S = (lang = langNow): Strings => strings(pickLocale(lang, env.locale))
+
+async function readLanguage() {
+  try {
+    const v = await settings.get(LANG_SETTING)
+    langNow = typeof v === 'string' ? v : 'auto'
+    set(language, langNow)
+  } catch {
+    // Without settings:own (an older grant), follow Orca.
+  }
+}
 
 async function refresh() {
   try {
@@ -64,7 +79,13 @@ let asked = false
 
 export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push(plugin.on('timeline.changed', () => void refresh()))
+  try {
+    ctx.subscriptions.push(settings.onDidChange(() => void readLanguage()))
+  } catch {
+    // As above.
+  }
   asked = true
+  void readLanguage()
   void refresh()
 }
 
@@ -96,22 +117,35 @@ function groups(items: NowItem[], s: Strings): Group[] {
 }
 
 /** Components panels draw no images (Image is not available in Orca 1.4.308), so the provider
- *  shows as one text glyph: ✳ Anthropic, ֎ OpenAI, else the initial. */
+ *  shows as one text glyph: ✳ Anthropic, ֎ OpenAI, else the initial. The bot's own line is
+ *  "Home": its name already heads the group. */
 function titleOf(item: NowItem, s: Strings): string {
   const p = providerOf(item.agent)
   const name = item.home ? s.mainLine : item.name
   return p ? `${providerGlyph(p)}  ${name}` : name
 }
 
+/** ListItem stacks its children under the title, so the title and the time are drawn here, in
+ *  one row, with the time on the right. */
 function Item(props: { item: NowItem; s: Strings }) {
   const { item, s } = props
   const wait = item.state === 'wait'
   return (
-    <ListItem title={titleOf(item, s)} description={item.doing ?? undefined} current={wait} onPress={() => reveal(item)}>
-      {/* Orca 1.4.308 drops the whole render when RelativeTime itself gets `muted`; wrap it. */}
-      <Text size="xs" tone={wait ? 'warning' : undefined} muted={!wait}>
-        <RelativeTime at={item.since} format="duration" />
-      </Text>
+    <ListItem current={wait} onPress={() => reveal(item)}>
+      <Row justify="between" align="center" gap="sm">
+        <Text size="sm" truncate>
+          {titleOf(item, s)}
+        </Text>
+        {/* Orca 1.4.308 drops the whole render when RelativeTime itself gets `muted`; wrap it. */}
+        <Text size="xs" tone={wait ? 'warning' : undefined} muted={!wait}>
+          <RelativeTime at={item.since} format="duration" />
+        </Text>
+      </Row>
+      {item.doing ? (
+        <Text size="xs" muted truncate>
+          {item.doing}
+        </Text>
+      ) : null}
     </ListItem>
   )
 }
@@ -121,7 +155,8 @@ export default function Panel() {
     asked = true
     queueMicrotask(() => void refresh())
   }
-  const s = S()
+  langNow = read(language)
+  const s = S(langNow)
   const snap = read(snapshot)
   const error = read(failure)
   const note = read(notice)

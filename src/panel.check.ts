@@ -1,5 +1,5 @@
 // `orca plugin check` / `orca plugin shot --scenario` render the sidebar panel once per scenario.
-import { defineCheck } from 'orca/testing'
+import { defineCheck, hostError } from 'orca/testing'
 import type { NowSnapshot } from './protocol'
 
 const now = Date.now()
@@ -27,6 +27,17 @@ export default defineCheck({
   worker: {},
   busy: { requests: { 'now.get': () => busy } },
   idle: { requests: { 'now.get': () => ({ ...busy, work: 0, wait: 0, items: [] }) } },
+  chinese: { settings: { language: 'zh' }, requests: { 'now.get': () => busy } },
+  // The worker cannot answer yet: the last snapshot still shows, not "Loading…".
+  cached: {
+    persisted: { plugin: { snapshot: busy } },
+    requests: {
+      'now.get': () => {
+        throw hostError('timeout', 'The worker is starting')
+      }
+    }
+  },
+  // The worker has not answered yet: the last snapshot shows instead of "Loading…".
   serverDown: {
     requests: {
       'now.get': () => ({

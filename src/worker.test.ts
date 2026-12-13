@@ -78,8 +78,9 @@ async function started() {
   await (main.default as unknown as { ready?: Promise<unknown> }).ready
 }
 
-const host = (hidden = false) =>
+const host = (hidden = false, settings: Record<string, string> = {}) =>
   mockHost({
+    settings,
     results: {
       'project.list': {
         projects: [{ id: 'p-tl', name: 'bot-timeline', kind: 'folder', hostId: 'local', path: main.TIMELINE_DIR, hidden }],
@@ -228,6 +229,18 @@ test('speaks the language the panel reports', async () => {
   const worker = await mountWorker(main, { host: h })
   await started()
   const snap = await worker.request('now.get', { locale: 'zh-CN' })
+  assert.equal(snap.hosts[0].label, '本机')
+  const bar = h.callsOf('statusBar.update').at(-1) as { text: string }
+  assert.equal(bar.text, '2 在干活 · 1 等你')
+  await worker.deactivate()
+})
+
+test('the language setting wins over Orca\'s language', async () => {
+  setup({ locale: 'en-US' })
+  const h = host(false, { language: 'zh' })
+  const worker = await mountWorker(main, { host: h })
+  await started()
+  const snap = await worker.request('now.get', { locale: 'en-US' })
   assert.equal(snap.hosts[0].label, '本机')
   const bar = h.callsOf('statusBar.update').at(-1) as { text: string }
   assert.equal(bar.text, '2 在干活 · 1 等你')

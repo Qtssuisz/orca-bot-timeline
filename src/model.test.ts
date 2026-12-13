@@ -1,15 +1,18 @@
 import { assert, test } from 'orca/testing'
-import { strings } from './i18n'
+import { pickLocale, strings } from './i18n'
 import {
   buildNow,
   buildTimeline,
   classifyRow,
   dayKey,
+  doingOf,
+  noteOf,
   parsePs,
   Recorder,
   splitByDay,
   startOfDay,
   statusText,
+  tidy,
   type Observed,
   type Store
 } from './model'
@@ -202,4 +205,32 @@ test('a note on a workspace recorded before notes existed leaves no hole in the 
   assert.equal(open.length, 4)
   assert.ok([...open.keys()].every((i) => i in open && open[i] !== undefined))
   assert.deepEqual(open[3], { a: 'claude', t: '做时间轴' })
+})
+
+test('tidy drops task set-up sentences and paths', () => {
+  assert.equal(
+    tidy('你是开发 worker，单号 JFIX-1213-B。完整派单在 /home/u/.orca/tasks/JFIX-1213-B.md。修复登录页超时', 90),
+    '修复登录页超时'
+  )
+  assert.equal(tidy('你是开发 worker，单号 JFIX-1213-B。完整派单在 /ho…', 90), undefined)
+  assert.equal(tidy('You are the QA worker for task 12. Full task in ~/tasks/12.md', 90), undefined)
+  assert.equal(tidy('Fixed the retry in /w/app/src/login.ts; **all 14 tests pass**.', 90), 'Fixed the retry in login.ts; all 14 tests pass.')
+  assert.equal(tidy('See https://example.com/a/b for details', 90), 'See https://example.com/a/b for details')
+  assert.equal(tidy('完整派单在 /ho…', 90), undefined)
+  assert.equal(tidy('x'.repeat(200), 20)?.length, 20)
+})
+
+test('doing prefers the last reply, falls back to the title, never repeats the name', () => {
+  const note = noteOf({ state: 'working', taskTitle: '你是开发 worker，单号 A-1。完整派单在 /h/a.md', lastAssistantMessage: '迁移脚本写好了，等你批准跑数据库迁移。' })
+  assert.equal(doingOf(note, ['A-1']), '迁移脚本写好了，等你批准跑数据库迁移。')
+  assert.equal(doingOf({ t: 'Ops bot' }, ['Ops bot', 'Ops bot']), null)
+  assert.equal(doingOf({ t: 'Add CSV export', l: 'You are the dev worker.' }, ['w1']), 'Add CSV export')
+  assert.equal(doingOf(null, []), null)
+})
+
+test('the language setting overrides Orca\'s language', () => {
+  assert.equal(strings(pickLocale('zh', 'en-US')).mainLine, '主线')
+  assert.equal(strings(pickLocale('en', 'zh-CN')).mainLine, 'Home')
+  assert.equal(strings(pickLocale('auto', 'zh-CN')).mainLine, '主线')
+  assert.equal(strings(pickLocale(undefined, 'en-US')).working(2), '2 working')
 })
