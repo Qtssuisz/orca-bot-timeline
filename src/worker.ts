@@ -9,6 +9,7 @@ import { CliError, findOrcaCli, parseEnvironments, runOrcaJson } from './cli'
 import { buildNow, buildTimeline, parsePs, Recorder, statusText, type Store, type WsMeta } from './model'
 import { LANG_SETTING, pickLocale, strings, type Strings } from './i18n'
 import type { HostInfo } from './protocol'
+import { packedStore } from './storage'
 import { KEY_CURSORS, KEY_USE_SCHEMA, USE_PREFIX, USE_SCHEMA, UsageBook, UsageScanner, type FsDeps } from './usage'
 
 export const POLL_MS = 30_000
@@ -127,12 +128,12 @@ export function setDeps(next: Partial<WorkerDeps>) {
 let stop: (() => void) | null = null
 
 export default function activate(orca: OrcaWorkerApi): void {
-  const store: Store = {
+  const store: Store = packedStore({
     get: (k) => orca.storage.get(k),
     set: (k, v) => orca.storage.set(k, v as never),
     delete: (k) => orca.storage.delete(k),
     keys: () => orca.storage.keys()
-  }
+  })
   const recorder = new Recorder(store, { gapMs: GAP_MS, retentionDays: RETENTION_DAYS })
   const book = new UsageBook(store)
   const scanner = new UsageScanner(store, book, deps.fs, RETENTION_DAYS)
@@ -488,7 +489,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     if ((await orca.storage.get(KEY_USE_SCHEMA)) !== USE_SCHEMA) {
       // Token data changed shape: drop it and the read positions, so the logs are read again.
-      for (const k of await orca.storage.keys()) if (k.startsWith(USE_PREFIX) || k === KEY_CURSORS) await orca.storage.delete(k)
+      for (const k of await store.keys()) if (k.startsWith(USE_PREFIX) || k === KEY_CURSORS) await store.delete(k)
       await orca.storage.set(KEY_USE_SCHEMA, USE_SCHEMA)
     }
     await recorder.load()

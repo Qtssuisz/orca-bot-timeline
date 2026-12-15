@@ -1,5 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { pickLocale, strings } from './i18n'
+import { packedStore } from './storage'
 import {
   buildNow,
   buildTimeline,
@@ -156,6 +157,65 @@ test('prune drops days past retention', async () => {
   const rec = new Recorder(store, { gapMs: 90_000, retentionDays: 35 })
   assert.equal(await rec.prune(T0), 1)
   assert.deepEqual(await store.keys(), [`day:${dayKey(T0)}`])
+})
+
+test('a nearly full legacy day can close stale work and resume after a gap', async () => {
+  const raw = memStore()
+  const day = 'day:' + dayKey(T0)
+  const legacy = { segs: [['a', T0, T0 + MIN, 1, { l: '' }]], cov: {} }
+  const size = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length
+  legacy.segs[0][4] = { l: '界'.repeat(Math.floor((262144 - size(legacy)) / 3)) }
+  const write = raw.set
+  raw.set = async (k, v) => {
+    assert.ok(size(v) <= 262144)
+    await write(k, v)
+  }
+  await raw.set(day, legacy)
+  const opts = { gapMs: 90000, retentionDays: 35 }
+  const old = new Recorder(raw, opts)
+  await old.observe('h', T0, [obs('b', 'work')])
+  await old.observe('h', T0 + MIN, [obs('b', 'work')])
+  const now = T0 + 2 * 86400000
+  const rec = new Recorder(packedStore(raw), opts)
+  await rec.load()
+  assert.deepEqual(await rec.sweep(now), ['h'])
+  await rec.observe('h', now, [obs('c', 'work')])
+  await rec.observe('h', now + MIN, [])
+  const again = new Recorder(packedStore(raw), opts)
+  await again.load()
+  const q = await again.query(T0, now + MIN, now + MIN)
+  assert.deepEqual(q.segs.map(x => x.key), ['a', 'b', 'c'])
+  assert.deepEqual(q.cov.h, [[T0, T0 + MIN], [now, now + MIN]])
+})
+
+test('multi-part data survives a failed replacement and prunes all its parts', async () => {
+  const raw = memStore()
+  const store = packedStore(raw)
+  const k = 'day:2026-10-01'
+  let seed = 123
+  const body = Array.from({ length: 500000 }, () => {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0
+    return String.fromCharCode(48 + (seed >>> 26))
+  }).join('')
+  const write = raw.set
+  let fail = false
+  raw.set = async (key, v) => {
+    assert.ok(new TextEncoder().encode(JSON.stringify(v)).length <= 262144)
+    if (fail && key === k) throw new Error('interrupted')
+    await write(key, v)
+  }
+  await store.set(k, body)
+  assert.ok(raw.data.size > 1)
+  assert.deepEqual(await store.keys(), [k])
+  fail = true
+  const result = await store.set(k, body + 'new').then(() => '', e => e.message)
+  assert.equal(result, 'interrupted')
+  assert.equal(await packedStore(raw).get(k), body)
+  fail = false
+  await store.set(k, body + 'new')
+  assert.equal(await store.get(k), body + 'new')
+  await new Recorder(store, { gapMs: 90000, retentionDays: 35 }).prune(T0)
+  assert.equal(raw.data.size, 0)
 })
 
 test('buildTimeline: bot home is the main line, workers sit under it, unowned go to an unassigned lane', async () => {

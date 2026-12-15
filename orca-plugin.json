@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "bot-timeline",
   "name": "Bot Timeline",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "When each bot and its workers were busy or waiting on you, as a horizontal timeline, with model and token use. Covers this computer and paired Orca servers.",
   "author": { "name": "Shengzhe(Harry) Sui", "url": "https://github.com/Qtssuisz" },
   "repository": "https://github.com/Qtssuisz/orca-bot-timeline",

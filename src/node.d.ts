@@ -15,10 +15,14 @@ declare module 'node:child_process' {
   ): unknown
 }
 interface NodeBuffer extends Uint8Array {
-  toString(encoding?: 'utf8', start?: number, end?: number): string
+  toString(encoding?: 'utf8' | 'base64', start?: number, end?: number): string
   lastIndexOf(value: number, byteOffset?: number): number
 }
-declare const Buffer: { alloc(size: number): NodeBuffer }
+declare const Buffer: { alloc(size: number): NodeBuffer; from(value: string, encoding: 'base64'): NodeBuffer }
+declare module 'node:zlib' {
+  export function deflateSync(value: string, options: { level: number }): NodeBuffer
+  export function inflateSync(value: NodeBuffer): NodeBuffer
+}
 declare module 'node:fs' {
   export const constants: { X_OK: number }
   export function accessSync(path: string, mode?: number): void
